@@ -8,17 +8,10 @@ const { retrieveChunks, buildContextAndCitations } = require('./ragRetrieve')
 
 const MODEL = `models/${process.env.GEMINI_MODEL || 'gemini-3.8-flash'}:generateContent`
 
-async function generate(parts, tries = 3) {
-  try {
-    const data = await callGeminiAPI(MODEL, { contents: [{ parts }] })
-    return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim()
-  } catch (err) {
-    if (tries > 1 && /\b503\b|overloaded|UNAVAILABLE/.test(err.message)) {
-      await new Promise((r) => setTimeout(r, (4 - tries) * 2000))
-      return generate(parts, tries - 1)
-    }
-    throw err
-  }
+// callGeminiAPI switches to the fallback model when the main one is busy.
+async function generate(parts) {
+  const data = await callGeminiAPI(MODEL, { contents: [{ parts }] })
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim()
 }
 
 const ask = (prompt) => generate([{ text: prompt }])

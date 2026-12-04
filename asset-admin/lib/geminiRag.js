@@ -10,27 +10,53 @@ const EMBEDDING_DIM = 768
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash'
 const PDF_MODEL = `models/${GEMINI_MODEL}:generateContent`
 
-async function callGeminiAPI(endpoint, body, apiKey) {
-  const key = apiKey || process.env.GEMINI_API_KEY
-  if (!key) throw new Error('GEMINI_API_KEY is not configured')
+/** Used when GEMINI_MODEL is overloaded, timing out, or out of quota (it has its own quota). */
+const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite'
+/** Online, an overloaded model can hold a request open until Vercel kills it at 60 s. */
+const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || (process.env.VERCEL ? 20000 : 300000)
+/** After the main model fails, skip it for a minute so each request doesn't wait on it again. */
+let mainModelBusyUntil = 0
 
+async function postGemini(endpoint, body, key) {
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/${endpoint}?key=${key}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      // An overloaded model can hold the request open; give up well before Vercel's 60 s limit.
-      signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS) || 25000)
+      signal: AbortSignal.timeout(TIMEOUT_MS)
     }
   )
 
   if (!response.ok) {
     const errText = await response.text()
-    throw new Error(`Gemini API error: ${response.status} - ${errText}`)
+    throw Object.assign(new Error(`Gemini API error: ${response.status} - ${errText}`), {
+      status: response.status
+    })
   }
 
   return response.json()
+}
+
+async function callGeminiAPI(endpoint, body, apiKey) {
+  const key = apiKey || process.env.GEMINI_API_KEY
+  if (!key) throw new Error('GEMINI_API_KEY is not configured')
+
+  const fallback =
+    endpoint === `models/${GEMINI_MODEL}:generateContent` && FALLBACK_MODEL !== GEMINI_MODEL
+      ? `models/${FALLBACK_MODEL}:generateContent`
+      : null
+  if (fallback && Date.now() < mainModelBusyUntil) return postGemini(fallback, body, key)
+
+  try {
+    return await postGemini(endpoint, body, key)
+  } catch (err) {
+    const busy = err.name === 'TimeoutError' || [429, 500, 503].includes(err.status)
+    if (!fallback || !busy) throw err
+    console.warn(`[gemini] ${GEMINI_MODEL} unavailable (${err.status || err.name}), using ${FALLBACK_MODEL}`)
+    mainModelBusyUntil = Date.now() + 60000
+    return postGemini(fallback, body, key)
+  }
 }
 
 function parseEmbedValues(data) {
