@@ -103,6 +103,8 @@ The project has been through two prior capstone semesters. The components exist 
 | AI to database integration | Incomplete |
 | Multimodal retrieval | Not functioning as intended |
 | Continuous literacy personalization | Future iteration |
+| LMS System | Need to draft figma UI design, move code from Astro repo to main repo|
+| AI Learning Assistant Chat History | Done, saves chat history and messages. 
 
 The app currently runs as a local development build and is clunky to get started. Prior semesters' files live in several places, so locating and consolidating them is an active task.
 

@@ -1,8 +1,8 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ContentListUnion } from "@google/genai";
 import * as FileSystem from "expo-file-system/legacy";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
-import { getRAGContext, getRAGContextWithCitations, loadKnowledgeBase, Citation, getRagApiBaseUrl } from "./rag";
+import { getRAGContext, getRAGContextWithCitations, loadKnowledgeBase, Citation, RetrievedImage, getRagApiBaseUrl } from "./rag";
 
 export type { Citation } from "./rag";
 
@@ -22,6 +22,8 @@ const getApiKey = (): string => {
   return apiKey;
 };
 
+// const GEMINI_MODEL = "gemini-3.6-flash";
+
 let ai: GoogleGenAI | null = null;
 
 const getAI = (): GoogleGenAI => {
@@ -30,6 +32,43 @@ const getAI = (): GoogleGenAI => {
   }
   return ai;
 };
+
+function isRetryableGeminiError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("503") ||
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded")
+  );
+}
+
+async function generateGeminiContent(contents: ContentListUnion) {
+  const maxAttempts = 3;
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await getAI().models.generateContent({
+        model: GEMINI_MODEL,
+        contents,
+      });
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableGeminiError(error) || attempt === maxAttempts) {
+        throw error;
+      }
+      const delay = 1500 * attempt;
+      console.log(
+        `[Gemini] Service busy, retrying in ${delay}ms (attempt ${attempt}/${maxAttempts})`
+      );
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  throw lastError;
+}
 
 export interface TranscriptionResult {
   transcription: string;
@@ -63,10 +102,7 @@ export async function transcribeAndSummarizeAudio(
 Do not add any commentary or additional text - just the transcription.`,
     ];
 
-    const transcriptionResponse = await getAI().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: transcriptionContents,
-    });
+    const transcriptionResponse = await generateGeminiContent(transcriptionContents);
 
     const transcription = transcriptionResponse.text || "";
 
@@ -97,10 +133,7 @@ TRANSCRIPTION:
 ${transcription}`,
     ];
 
-    const summaryResponse = await getAI().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: summaryContents,
-    });
+    const summaryResponse = await generateGeminiContent(summaryContents);
 
     const summary = summaryResponse.text || "";
 
@@ -110,14 +143,8 @@ ${transcription}`,
     };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorStack = error instanceof Error ? error.stack : undefined;
-    console.error("Gemini API error:", errorMessage);
-    if (errorStack) {
-      console.error("Error stack:", errorStack);
-    }
-    
-    // Parse and provide user-friendly error messages
     const friendlyError = parseGeminiError(errorMessage);
+    console.error(friendlyError);
     throw new Error(friendlyError);
   }
 }
@@ -187,10 +214,7 @@ Guidelines:
 
 If a category has no relevant information, return an empty array for that field.`;
 
-    const response = await getAI().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-    });
+    const response = await generateGeminiContent(prompt);
 
     const text = response.text || "{}";
     const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -240,10 +264,7 @@ Focus on:
 - Clarifying care instructions
 - Planning for the future`;
 
-    const response = await getAI().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: prompt,
-    });
+    const response = await generateGeminiContent(prompt);
 
     const text = response.text || "[]";
     const jsonMatch = text.match(/\[[\s\S]*\]/);
@@ -333,10 +354,7 @@ ${question}
 
 Please provide a helpful, accurate response:`;
 
-    const response = await getAI().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [prompt],
-    });
+    const response = await generateGeminiContent([prompt]);
 
     const answer = response.text || "";
     
@@ -365,34 +383,9 @@ export interface GeneratedLesson {
   practicalTips: string[];
 }
 
-async function callGeminiWithRetry(
-  prompt: string,
-  maxRetries: number = 3
-): Promise<string> {
-  let lastError: Error | null = null;
-  
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    try {
-      const response = await getAI().models.generateContent({
-        model: GEMINI_MODEL,
-        contents: [prompt],
-      });
-      return response.text || "";
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      const errorStr = String(error);
-      
-      if (errorStr.includes("503") || errorStr.includes("overloaded") || errorStr.includes("UNAVAILABLE")) {
-        const delay = Math.pow(2, attempt) * 1000;
-        console.log(`[Gemini] API overloaded, retrying in ${delay}ms (attempt ${attempt + 1}/${maxRetries})`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-        continue;
-      }
-      throw error;
-    }
-  }
-  
-  throw lastError || new Error("Failed after retries");
+async function callGeminiWithRetry(prompt: string): Promise<string> {
+  const response = await generateGeminiContent([prompt]);
+  return response.text || "";
 }
 
 export async function generateModuleLesson(
@@ -476,6 +469,8 @@ Create 3-4 sections covering the main topics. Each section should be informative
 export interface EducationalResponse {
   answer: string;
   citations: Citation[];
+  // MULTIMODAL-RETRIEVAL-FEATURE: diagrams the assistant cited and the chat should show.
+  images: RetrievedImage[];
 }
 
 export async function askEducationalQuestion(
@@ -505,6 +500,7 @@ export async function askEducationalQuestion(
       const data = (await res.json()) as {
         answer?: string;
         citations?: Citation[];
+        images?: RetrievedImage[];
         error?: string;
       };
       if (!res.ok) {
@@ -513,6 +509,8 @@ export async function askEducationalQuestion(
         return {
           answer: data.answer,
           citations: data.citations ?? [],
+          // MULTIMODAL-RETRIEVAL-FEATURE: pictures the server already filtered to ones the answer cited.
+          images: data.images ?? [],
         };
       }
       // Fall through to local RAG + Gemini if chat endpoint fails or returns empty
@@ -550,10 +548,7 @@ ${question}
 
 Please provide a helpful, educational response with inline citations where appropriate:`;
 
-    const response = await getAI().models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [prompt],
-    });
+    const response = await generateGeminiContent([prompt]);
 
     const answer = response.text || "";
     
@@ -561,16 +556,18 @@ Please provide a helpful, educational response with inline citations where appro
       return {
         answer: "I'm sorry, I couldn't generate a response. Please try asking your question again.",
         citations: [],
+        images: [],
       };
     }
 
-    return { answer, citations };
+    return { answer, citations, images: [] };
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     console.error("Gemini Education error:", errorMessage);
     return {
       answer: "I'm having trouble answering your question right now. Please try again in a moment.",
       citations: [],
+      images: [],
     };
   }
 }

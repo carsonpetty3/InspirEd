@@ -34,6 +34,7 @@ yarn-error.*
 # local env files
 .env
 .env*.local
+!.env.example
 .env.development
 .env.development.local
 

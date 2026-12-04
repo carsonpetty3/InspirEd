@@ -5,6 +5,7 @@ import {
   Pressable,
   TextInput,
   Text,
+  Image,
   ListRenderItemInfo,
   Platform,
   Keyboard,
@@ -22,6 +23,7 @@ import {
   LearningModule,
   Message,
   Citation,
+  EducationChat,
 } from "@/context/AppContext";
 import { useNavigation } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -35,7 +37,7 @@ import { askEducationalQuestion } from "@/utils/gemini";
 import { SearchBar } from "@/components/SearchBar";
 import { assetToLearningModule } from "@/utils/assetConvertion";
 import { openAssetPDF } from "../utils/openAsset";
-import { buildCitationPdfUrl } from "@/utils/rag";
+import { buildCitationPdfUrl, buildCitationImageUrl } from "@/utils/rag";
 
 const CHAT_INPUT_LINE_HEIGHT = 20;
 const CHAT_INPUT_MAX_LINES = 9;
@@ -60,17 +62,16 @@ const EDITORIAL_THEME = {
 
 export default function EducationScreen() {
   const { theme } = useTheme();
-  const {
-    learningModules,
-    setLearningModules,
-    educationChatMessages,
-    addEducationChatMessage,
-    readingLevel,
-    toggleModuleComplete,
-  } = useAppContext();
+    const { learningModules, setLearningModules, educationChats, startEducationChat, addEducationChatMessage, renameEducationChat, readingLevel, toggleModuleComplete } =
+    useAppContext();
   const navigation = useNavigation<any>();
 
   const [showChat, setShowChat] = useState(false);
+  // which ai learning assistant chat is open. null shows the chat list, and sending from there starts a new chat.
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  // rename state: which chat's title is being edited, and the text typed so far.
+  const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [inputText, setInputText] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [searchText, setSearchText] = useState("");
@@ -123,6 +124,12 @@ export default function EducationScreen() {
     CHAT_INPUT_MIN_HEIGHT,
   );
   const prevComposerLengthRef = useRef(0);
+  // the open chat and its messages, plus every saved chat sorted newest first for the chat list.
+  const activeChat = educationChats.find((c) => c.id === activeChatId);
+  const activeMessages = activeChat?.messages ?? [];
+  const sortedChats = [...educationChats].sort(
+    (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
+  );
 
   // dynamically adjust composer height to multi-line input
   const handleComposerTextChange = useCallback((text: string) => {
@@ -162,7 +169,9 @@ export default function EducationScreen() {
         ...prev,
         [messageId]: true,
       }));
-      const flatIndex = educationChatMessages.findIndex((m) => m.id === messageId);
+      const flatIndex = activeMessages.findIndex(
+        (m) => m.id === messageId,
+      );
       if (flatIndex < 0) return;
 
       const scrollToMessage = () => {
@@ -178,10 +187,11 @@ export default function EducationScreen() {
         setTimeout(scrollToMessage, 85);
       });
     },
-    [educationChatMessages],
+    [activeMessages],
   );
 
-  // send user query to medical knowledge assistant and stream citations
+  // sends a question in the ai learning assistant and saves the conversation.
+  // the question is saved first, then gemini's answer, so the question isn't lost if the answer fails.
   const handleAskQuestion = async () => {
     if (!inputText.trim() || isLoading) return;
 
@@ -193,19 +203,28 @@ export default function EducationScreen() {
       timestamp: new Date(),
     };
 
-    addEducationChatMessage(userMessage);
-    setInputText("");
-    setComposerInputHeight(CHAT_INPUT_MIN_HEIGHT);
-    prevComposerLengthRef.current = 0;
-    setIsLoading(true);
-
+    const existingChatId = activeChatId;
+    // gemini only sees this chat's earlier messages. a new chat starts with just the question.
     const conversationHistory = [
-      ...educationChatMessages.map((msg) => ({
+      ...(existingChatId ? activeMessages : []).map((msg) => ({
         text: msg.text,
         isUser: msg.isUser,
       })),
       { text: questionText, isUser: true },
     ];
+
+    // no chat open: create a new chat with this question and open it.
+    // chat open: add the question to that chat.
+    const chatId = existingChatId
+      ? existingChatId
+      : startEducationChat(userMessage);
+    if (!existingChatId) setActiveChatId(chatId);
+    else addEducationChatMessage(chatId, userMessage);
+
+    setInputText("");
+    setComposerInputHeight(CHAT_INPUT_MIN_HEIGHT);
+    prevComposerLengthRef.current = 0;
+    setIsLoading(true);
 
     try {
       const response = await askEducationalQuestion(
@@ -220,12 +239,15 @@ export default function EducationScreen() {
         isUser: false,
         timestamp: new Date(),
         citations: response.citations,
+        // MULTIMODAL-RETRIEVAL-FEATURE: saved with the reply so the picture is still there when the chat is reopened.
+        images: response.images,
       };
 
-      addEducationChatMessage(aiMessage);
+      // save the answer (with its sources) to the same chat. if the request fails, the catch saves an error reply instead.
+      addEducationChatMessage(chatId, aiMessage);
     } catch (e) {
       console.warn("[EducationScreen] askEducationalQuestion failed", e);
-      addEducationChatMessage({
+      addEducationChatMessage(chatId, {
         id: (Date.now() + 1).toString(),
         text: "Something went wrong getting a response. Check your connection and API keys, then try again.",
         isUser: false,
@@ -309,38 +331,148 @@ export default function EducationScreen() {
         <View style={[styles.container, styles.chatMainColumn]}>
           {/* return to course library view */}
           <Pressable
-            onPress={() => setShowChat(false)}
+            onPress={() => {
+              // back goes from an open chat to the chat list, then from the list back to learn. chats stay saved.
+              if (activeChatId) {
+                setActiveChatId(null);
+                setRenamingChatId(null);
+                return;
+              }
+              setShowChat(false);
+            }}
             style={styles.backButton}
           >
-            <Icon name="chevron-back" size={20} color={EDITORIAL_THEME.accentTeal} />
-            <ThemedText style={styles.backButtonText}>
-              Back to Modules
+            <Icon name="chevron-back" size={24} color={theme.primary} />
+            <ThemedText
+              style={{ color: theme.primary, fontSize: 16, fontWeight: "600" }}
+            >
+              {activeChatId ? "All chats" : "Back to Learning"}
             </ThemedText>
           </Pressable>
 
           {/* assistant scope guidance */}
           <View style={styles.calloutCard}>
             <View style={styles.cardHeader}>
-              <Icon name="chat" size={20} color={EDITORIAL_THEME.accentTeal} />
-              <ThemedText style={styles.calloutTitle}>
-                Medical Knowledge Assistant
-              </ThemedText>
+              <Icon name="chat" size={24} color={theme.accent} />
+              {activeChat && renamingChatId === activeChat.id ? (
+                <TextInput
+                  style={[styles.chatRenameInput, { color: theme.text }]}
+                  value={renameDraft}
+                  onChangeText={setRenameDraft}
+                  onBlur={() => {
+                    // save the new title when the rename box loses focus or return is pressed.
+                    renameEducationChat(activeChat.id, renameDraft);
+                    setRenamingChatId(null);
+                  }}
+                  onSubmitEditing={() => {
+                    renameEducationChat(activeChat.id, renameDraft);
+                    setRenamingChatId(null);
+                  }}
+                  autoFocus
+                />
+              ) : (
+                <ThemedText style={[styles.calloutTitle, { flex: 1 }]} numberOfLines={1}>
+                  {activeChat?.title ?? "AI Learning Assistant"}
+                </ThemedText>
+              )}
+              {activeChat ? (
+                <Pressable
+                  onPress={() => {
+                    setRenamingChatId(activeChat.id);
+                    setRenameDraft(activeChat.title);
+                  }}
+                >
+                  <ThemedText style={{ color: theme.primary, fontSize: 14 }}>
+                    Rename
+                  </ThemedText>
+                </Pressable>
+              ) : null}
             </View>
-            <ThemedText style={styles.calloutText}>
-              Ask questions regarding conditions, medical terminology, and referenced clinical guides.
-            </ThemedText>
+            {!activeChatId ? (
+              <ThemedText
+                style={styles.calloutText}
+              >
+                Send a message to start a new chat, or open one below.
+              </ThemedText>
+            ) : null}
           </View>
 
-          {/* interactive message feed */}
+          {!activeChatId ? (
+            // list of saved ai learning assistant chats, newest first. tap a row to open it, or rename it.
+            <Animated.FlatList
+              style={styles.chatFlatList}
+              data={sortedChats}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={[
+                styles.chatListContent,
+                {
+                  paddingBottom:
+                    chatComposerDockHeight + CHAT_LIST_GAP_ABOVE_COMPOSER,
+                },
+              ]}
+              ListEmptyComponent={
+                <ThemedText style={styles.calloutText}>
+                  No chats yet.
+                </ThemedText>
+              }
+              renderItem={({ item: chat }: ListRenderItemInfo<EducationChat>) => (
+                <Pressable
+                  onPress={() => setActiveChatId(chat.id)} // open this chat
+                  style={[
+                    styles.savedChatRow,
+                    { backgroundColor: theme.backgroundSecondary },
+                  ]}
+                >
+                  {renamingChatId === chat.id ? (
+                    <TextInput
+                      style={[styles.chatRenameInput, { color: theme.text }]}
+                      value={renameDraft}
+                      onChangeText={setRenameDraft}
+                      onBlur={() => {
+                        renameEducationChat(chat.id, renameDraft);
+                        setRenamingChatId(null);
+                      }}
+                      onSubmitEditing={() => {
+                        renameEducationChat(chat.id, renameDraft);
+                        setRenamingChatId(null);
+                      }}
+                      autoFocus
+                    />
+                  ) : (
+                    <View style={{ flex: 1 }}>
+                      <ThemedText style={styles.savedChatTitle} numberOfLines={1}>
+                        {chat.title}
+                      </ThemedText>
+                      <ThemedText
+                        style={[styles.savedChatMeta, { color: theme.textSecondary }]}
+                      >
+                        {chat.messages.length} messages
+                      </ThemedText>
+                    </View>
+                  )}
+                  <Pressable
+                    onPress={() => {
+                      setRenamingChatId(chat.id);
+                      setRenameDraft(chat.title);
+                    }}
+                  >
+                    <ThemedText style={{ color: theme.primary, fontSize: 13 }}>
+                      Rename
+                    </ThemedText>
+                  </Pressable>
+                </Pressable>
+              )}
+            />
+          ) : (
           <Animated.FlatList
             ref={flatListRef}
             style={styles.chatFlatList}
-            data={educationChatMessages}
+            data={activeMessages}
             keyExtractor={(item) => item.id}
             extraData={{
               activeCitation,
               citationExpandedByMessageId,
-              messageCount: educationChatMessages.length,
+              messageCount: activeMessages.length,
               isLoading,
               chatComposerDockHeight,
             }}
@@ -366,17 +498,15 @@ export default function EducationScreen() {
                     <ThemedText style={{ color: "white" }}>
                       {msg.text}
                     </ThemedText>
-                  ) : msg.citations && msg.citations.length > 0 ? (
-                    <AssistantMessageWithCitations
+                  ) : (
+                    <AnswerWithInlineImages
                       text={msg.text}
                       citations={msg.citations}
                       theme={theme}
                       onCitationChip={(n) =>
-                        handleCitationChip(msg.id, n, msg.citations!.length)
+                        handleCitationChip(msg.id, n, msg.citations?.length ?? 0)
                       }
                     />
-                  ) : (
-                    <MarkdownText color={EDITORIAL_THEME.textDark}>{msg.text}</MarkdownText>
                   )}
                 </View>
 
@@ -438,6 +568,7 @@ export default function EducationScreen() {
               Platform.OS === "ios" ? "interactive" : "on-drag"
             }
           />
+          )}
 
           {/* query composer bar */}
           <Animated.View
@@ -543,12 +674,12 @@ export default function EducationScreen() {
                 onToggleComplete={toggleModuleComplete}
               />
             );
-          })}
+        })}
 
           {/* primary action buttons for ai assistant and video archive */}
           <View style={styles.actionButtons}>
             <Pressable
-              onPress={() => setShowChat(true)}
+              onPress={() => { setActiveChatId(null); setShowChat(true); }}
               style={styles.actionPrimaryButton}
             >
               <Icon name="chat" size={18} color="#FFFFFF" />
@@ -785,7 +916,170 @@ function renderInlineCitationChildren(
   });
 }
 
-// format response text and bind citation markers
+function ParagraphInlineCitations({
+  para,
+  theme,
+  citationCount,
+  onCitationChip,
+}: {
+  para: string;
+  theme: { text: string; primary: string; textSecondary: string };
+  citationCount: number;
+  onCitationChip: (n: number) => void;
+}) {
+  return (
+    <Text
+      style={{
+        fontSize: 15,
+        lineHeight: 22,
+        color: theme.text,
+        marginBottom: Spacing.sm,
+      }}
+    >
+      {renderInlineCitationChildren(
+        para,
+        theme,
+        citationCount,
+        onCitationChip,
+      )}
+    </Text>
+  );
+}
+
+const LIST_LINE_PREFIX_RE = /^(\s*(?:[-*]\s+|\d+[.)]\s+))(.*)$/;
+
+function ListParagraphWithCitations({
+  para,
+  theme,
+  citationCount,
+  onCitationChip,
+}: {
+  para: string;
+  theme: { text: string; primary: string; textSecondary: string };
+  citationCount: number;
+  onCitationChip: (n: number) => void;
+}) {
+  const lines = para.split("\n");
+  return (
+    <View style={{ marginBottom: Spacing.sm }}>
+      {lines.map((line, li) => {
+        const m = line.match(LIST_LINE_PREFIX_RE);
+        const prefix = m ? m[1] : "";
+        const body = m ? m[2] : line;
+        return (
+          <Text
+            key={li}
+            style={{
+              fontSize: 15,
+              lineHeight: 22,
+              color: theme.text,
+              marginBottom: li < lines.length - 1 ? Spacing.xs : 0,
+            }}
+          >
+            {prefix ? (
+              <Text
+                style={{
+                  fontSize: 15,
+                  lineHeight: 22,
+                  color: theme.text,
+                }}
+              >
+                {prefix}
+              </Text>
+            ) : null}
+            {renderInlineCitationChildren(
+              body,
+              theme,
+              citationCount,
+              onCitationChip,
+            )}
+          </Text>
+        );
+      })}
+    </View>
+  );
+}
+
+const IMAGE_MARKER_RE = /\[\[image:(\d+)\]\]/g;
+
+type AnswerPart =
+  | { type: "text"; value: string }
+  | { type: "image"; n: number };
+
+// MULTIMODAL-RETRIEVAL-FEATURE: [[image:N]] is the spot the model chose for a diagram.
+function splitAnswerParts(text: string): AnswerPart[] {
+  const parts: AnswerPart[] = [];
+  let last = 0;
+  for (const match of text.matchAll(IMAGE_MARKER_RE)) {
+    const index = match.index ?? 0;
+    if (index > last) parts.push({ type: "text", value: text.slice(last, index) });
+    parts.push({ type: "image", n: Number(match[1]) });
+    last = index + match[0].length;
+  }
+  if (last < text.length) parts.push({ type: "text", value: text.slice(last) });
+  return parts.filter((part) => part.type === "image" || part.value.trim().length > 0);
+}
+
+function InlineRetrievedImage({ citation }: { citation?: Citation }) {
+  const uri = buildCitationImageUrl(citation?.sourceFilePath);
+  if (!uri) return null;
+
+  return (
+    <View style={styles.inlineImageWrap}>
+      <Image
+        source={{ uri }}
+        style={styles.inlineImage}
+        resizeMode="contain"
+        accessibilityLabel={citation?.sourceTitle || "Diagram"}
+      />
+      {citation?.sourceTitle ? (
+        <ThemedText style={styles.inlineImageCaption}>{citation.sourceTitle}</ThemedText>
+      ) : null}
+    </View>
+  );
+}
+
+function AnswerWithInlineImages({
+  text,
+  citations,
+  theme,
+  onCitationChip,
+}: {
+  text: string;
+  citations?: Citation[];
+  theme: { text: string; primary: string; textSecondary: string };
+  onCitationChip: (n: number) => void;
+}) {
+  const parts = splitAnswerParts(text);
+  const sources = citations ?? [];
+
+  return (
+    <View>
+      {parts.map((part, index) => {
+        if (part.type === "image") {
+          return <InlineRetrievedImage key={index} citation={sources[part.n - 1]} />;
+        }
+        if (sources.length > 0) {
+          return (
+            <AssistantMessageWithCitations
+              key={index}
+              text={part.value}
+              citations={sources}
+              theme={theme}
+              onCitationChip={onCitationChip}
+            />
+          );
+        }
+        return (
+          <MarkdownText key={index} color={theme.text}>
+            {part.value}
+          </MarkdownText>
+        );
+      })}
+    </View>
+  );
+}
+
 function AssistantMessageWithCitations({
   text,
   citations,
@@ -1052,6 +1346,27 @@ const styles = StyleSheet.create({
   chatMainColumn: {
     flex: 1,
   },
+  savedChatRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+  },
+  savedChatTitle: {
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  savedChatMeta: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  chatRenameInput: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: "600",
+    paddingVertical: Spacing.xs,
+  },
   backButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1145,6 +1460,25 @@ const styles = StyleSheet.create({
   },
   citationContainer: {
     marginTop: Spacing.xs,
+  },
+  inlineImageWrap: {
+    marginVertical: Spacing.sm,
+    alignItems: "center",
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 280,
+  },
+  inlineImage: {
+    width: "100%",
+    height: 190,
+    borderRadius: BorderRadius.md,
+    backgroundColor: "#fff",
+  },
+  inlineImageCaption: {
+    marginTop: Spacing.xs,
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: "center",
   },
   citationHeader: {
     flexDirection: "row",
