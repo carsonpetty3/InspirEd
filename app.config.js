@@ -15,15 +15,13 @@ export default ({ config }) => {
       ...config.extra,
       /** asset-admin base URL, no trailing slash — e.g. http://192.168.1.5:3000 */
       RAG_API_URL: ragApiUrl,
-      GEMINI_API_KEY:
-        envValue("GEMINI_API_KEY") || envValue("EXPO_PUBLIC_GEMINI_API_KEY"),
+      // No Gemini key here: anything in `extra` is bundled into the app. AI runs on asset-admin.
       PROTOTYPE_RAG_MODE:
         envValue("EXPO_PUBLIC_PROTOTYPE_RAG_MODE").toLowerCase() === "true" ||
         envValue("PROTOTYPE_RAG_MODE").toLowerCase() === "true",
       eas: {
         projectId: config.extra?.eas?.projectId,
       },
-      GEMINI_MODEL: envValue("GEMINI_MODEL") || config.extra?.GEMINI_MODEL,
     },
   };
 };
