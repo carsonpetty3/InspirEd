@@ -374,6 +374,7 @@ app.get('/assets/:id', async (req, res) => {
       res.json(out)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
+      console.error('[rag/chat] failed:', msg.slice(0, 300))
       res.status(500).json({ error: msg, answer: '', citations: [] })
     }
   })
