@@ -17,7 +17,8 @@ const RagChunk = require('./models/RagChunk')
 const { searchRagChunks } = require('./lib/ragSearch')
 
 const app = express()
-app.use(express.json())
+// 4 MB fits a recorded visit sent to /api/ai/transcribe (Vercel caps requests at 4.5 MB).
+app.use(express.json({ limit: '4mb' }))
 
 const ragLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -37,6 +38,7 @@ app.use('/api', (req, res, next) => {
   next()
 })
 app.use(cors({ origin: true }))
+app.use('/api/ai', require('./lib/aiRoutes'))
 app.use(express.static(path.join(__dirname, 'public')))
 app.use('/uploads', express.static(UPLOAD_DIR))
 

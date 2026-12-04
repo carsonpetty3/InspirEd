@@ -59,7 +59,7 @@ export default function VideoPlayerScreen() {
   const [error, setError] = useState<string | null>(null);
   const [videoSource, setVideoSource] = useState<{ uri: string } | number | null>(null);
 
-  const controlsTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const controlsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSaveRef = useRef<number>(0);
 
   useEffect(() => {
