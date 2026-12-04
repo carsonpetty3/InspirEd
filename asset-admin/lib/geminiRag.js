@@ -19,7 +19,9 @@ async function callGeminiAPI(endpoint, body, apiKey) {
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      // An overloaded model can hold the request open; give up well before Vercel's 60 s limit.
+      signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS) || 25000)
     }
   )
 

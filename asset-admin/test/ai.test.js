@@ -88,3 +88,19 @@ test('a used-up Gemini quota becomes a friendly 429', async () => {
   assert.equal(res.status, 429)
   assert.match((await res.json()).error, /Daily AI limit/)
 })
+
+test('a Gemini call that times out becomes a friendly 503', async () => {
+  geminiReply = new Error('timeout')
+  const realReply = global.fetch
+  global.fetch = async (url, init) => {
+    if (String(url).startsWith(base)) return realFetch(url, init)
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+  }
+  try {
+    const res = await post('planner-questions', { visits: [] })
+    assert.equal(res.status, 503)
+    assert.match((await res.json()).error, /busy/)
+  } finally {
+    global.fetch = realReply
+  }
+})

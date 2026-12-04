@@ -26,7 +26,7 @@ router.post('/:task', async (req, res) => {
     if (/\b429\b|quota|RESOURCE_EXHAUSTED/i.test(msg)) {
       return res.status(429).json({ error: 'Daily AI limit reached. Please try again tomorrow.' })
     }
-    if (/\b503\b|overloaded|UNAVAILABLE/i.test(msg)) {
+    if (/\b503\b|overloaded|UNAVAILABLE|timeout|aborted/i.test(msg)) {
       return res.status(503).json({ error: 'The AI service is busy. Please try again in a moment.' })
     }
     res.status(500).json({ error: 'The AI request failed. Please try again.' })
