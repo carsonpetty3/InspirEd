@@ -371,7 +371,7 @@ export default function EducationScreen() {
                   autoFocus
                 />
               ) : (
-                <ThemedText style={styles.cardTitle} numberOfLines={1}>
+                <ThemedText style={[styles.calloutTitle, { flex: 1 }]} numberOfLines={1}>
                   {activeChat?.title ?? "AI Learning Assistant"}
                 </ThemedText>
               )}
@@ -390,12 +390,12 @@ export default function EducationScreen() {
             </View>
             {!activeChatId ? (
               <ThemedText
-                style={[styles.helperText, { color: theme.textSecondary }]}
+                style={styles.calloutText}
               >
                 Send a message to start a new chat, or open one below.
               </ThemedText>
             ) : null}
-          </ThemedView>
+          </View>
 
           {!activeChatId ? (
             // list of saved ai learning assistant chats, newest first. tap a row to open it, or rename it.
@@ -411,7 +411,7 @@ export default function EducationScreen() {
                 },
               ]}
               ListEmptyComponent={
-                <ThemedText style={[styles.helperText, { color: theme.textSecondary }]}>
+                <ThemedText style={styles.calloutText}>
                   No chats yet.
                 </ThemedText>
               }
@@ -675,14 +675,6 @@ export default function EducationScreen() {
               />
             );
         })}
-        
-        <View style={styles.actionButtons}>
-          {/* ask ai always opens on the chat list, not the last open chat. */}
-          <Button onPress={() => { setActiveChatId(null); setShowChat(true); }} style={{ flex: 1 }}>
-            <Icon name="chat" size={20} color="white" />
-            Ask AI
-          </Button>
-          })}
 
           {/* primary action buttons for ai assistant and video archive */}
           <View style={styles.actionButtons}>

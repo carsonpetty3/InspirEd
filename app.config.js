@@ -20,8 +20,6 @@ export default ({ config }) => {
       PROTOTYPE_RAG_MODE:
         envValue("EXPO_PUBLIC_PROTOTYPE_RAG_MODE").toLowerCase() === "true" ||
         envValue("PROTOTYPE_RAG_MODE").toLowerCase() === "true",
-      GOOGLE_SERVICE_ACCOUNT_JSON: envValue("GOOGLE_SERVICE_ACCOUNT_JSON"),
-      GOOGLE_DRIVE_VIDEO_FOLDER_ID: envValue("GOOGLE_DRIVE_VIDEO_FOLDER_ID"),
       eas: {
         projectId: config.extra?.eas?.projectId,
       },

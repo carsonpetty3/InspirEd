@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ContentListUnion } from "@google/genai";
 import * as FileSystem from "expo-file-system/legacy";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
@@ -44,7 +44,7 @@ function isRetryableGeminiError(error: unknown): boolean {
   );
 }
 
-async function generateGeminiContent(contents: unknown) {
+async function generateGeminiContent(contents: ContentListUnion) {
   const maxAttempts = 3;
   let lastError: unknown;
 
