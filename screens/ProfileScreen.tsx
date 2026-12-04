@@ -41,6 +41,8 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
     privacyConsentDate,
     visits,
     clearAllData,
+    loadDemoProfile,
+    clearDemoProfile,
   } = useAppContext();
 
   // clear stored encounters, chat history, and checklists
@@ -74,6 +76,17 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
           { text: "Delete Everything", style: "destructive", onPress: confirmClear },
         ]
       );
+    }
+  };
+
+  const confirmDemo = (label: string, action: () => Promise<void>) => {
+    if (Platform.OS === "web") {
+      if (window.confirm(`${label}? This replaces all current data on this device.`)) action();
+    } else {
+      Alert.alert(label, "This replaces all current data on this device.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Continue", onPress: () => action() },
+      ]);
     }
   };
 
@@ -206,6 +219,37 @@ export default function ProfileScreen({ navigation }: ProfileScreenProps) {
                 Manage Trusted Clinical References
               </ThemedText>
             </Pressable>
+          )}
+          
+          {/* admin-only demo profiles for presentations; loading one replaces device data */}
+          {isAdmin && (
+            <SettingSection title="Demo Profiles">
+              <View style={{ gap: Spacing.sm }}>
+                <Pressable
+                  onPress={() => confirmDemo("Load Low-Literacy Demo", () => loadDemoProfile("low"))}
+                  style={styles.redoButton}
+                >
+                  <Icon name="person" size={14} color={EDITORIAL_THEME.accentTeal} />
+                  <ThemedText style={styles.redoButtonText}>Load Low-Literacy Demo</ThemedText>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => confirmDemo("Load High-Literacy Demo", () => loadDemoProfile("high"))}
+                  style={styles.redoButton}
+                >
+                  <Icon name="person" size={14} color={EDITORIAL_THEME.accentTeal} />
+                  <ThemedText style={styles.redoButtonText}>Load High-Literacy Demo</ThemedText>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => confirmDemo("Reset Demo", clearDemoProfile)}
+                  style={[styles.redoButton, { borderColor: "#C93B2B" }]}
+                >
+                  <Icon name="trash" size={14} color="#C93B2B" />
+                  <ThemedText style={[styles.redoButtonText, { color: "#C93B2B" }]}>Reset Demo</ThemedText>
+                </Pressable>
+              </View>
+            </SettingSection>
           )}
 
           {/* toggle developer and administrative mode */}
