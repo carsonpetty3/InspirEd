@@ -90,8 +90,7 @@ node --test eval/*.test.js
 ```
 
 Checks the question file (100 questions, valid codes), the scoring rules and the report,
-using a fake chat and judge, so no API key is needed. Once the hosting PR adds CI, it can run
-these on every PR too.
+using a fake chat and judge, so no API key is needed. CI runs these on every PR.
 
 ## Known limits
 
