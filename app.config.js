@@ -25,6 +25,7 @@ export default ({ config }) => {
       eas: {
         projectId: config.extra?.eas?.projectId,
       },
+      GEMINI_MODEL: envValue("GEMINI_MODEL") || config.extra?.GEMINI_MODEL,
     },
   };
 };

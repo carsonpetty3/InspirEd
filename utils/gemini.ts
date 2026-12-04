@@ -6,6 +6,10 @@ import { getRAGContext, getRAGContextWithCitations, loadKnowledgeBase, Citation,
 
 export type { Citation } from "./rag";
 
+// Override with GEMINI_MODEL in .env (e.g. "gemini-flash-latest" to track Google's newest Flash model).
+const GEMINI_MODEL: string =
+  Constants.expoConfig?.extra?.GEMINI_MODEL || "gemini-3.8-flash";
+
 const getApiKey = (): string => {
   const apiKey = 
     process.env.GEMINI_API_KEY || 
@@ -18,7 +22,7 @@ const getApiKey = (): string => {
   return apiKey;
 };
 
-const GEMINI_MODEL = "gemini-3.6-flash";
+// const GEMINI_MODEL = "gemini-3.6-flash";
 
 let ai: GoogleGenAI | null = null;
 
