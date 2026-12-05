@@ -3,6 +3,7 @@ const path = require('path')
 const Asset = require('../models/Asset')
 const Chunk = require('../models/Chunk')
 const { embedText, extractTextFromPdfBuffer } = require('./geminiRag')
+const { transcribeVideo } = require('./transcribe')
 
 /**
  * Local text extraction for PDFs when Gemini returns nothing (scanned PDFs, API limits, etc.).
@@ -102,9 +103,16 @@ async function extractAllText(asset, apiKey) {
         `[Visual asset: ${asset.original_filename || 'image'}. Alt text for educators: ${asset.alt_text || 'not provided'}. RAG text extraction for raw images is not enabled in prototype — add a transcript file for richer retrieval.]`
       )
     } else if (['.mp4', '.mov'].includes(ext)) {
-      parts.push(
-        `[Video asset: ${asset.original_filename || 'video'}. Use an uploaded transcript for text-based RAG.]`
-      )
+      parts.push(`[Video: ${asset.title || asset.original_filename || 'video'}]`)
+      if (!transcriptPath || !fs.existsSync(transcriptPath)) {
+        // No transcript uploaded: generate one and keep it so re-ingests don't pay for it again.
+        const file = `${path.parse(mainPath).name}.transcript.txt`
+        fs.writeFileSync(path.join(UPLOAD_DIR, file), await transcribeVideo(mainPath, apiKey))
+        asset.transcript_file_path = `/uploads/${file}`
+        asset.transcript_available = true
+        await asset.save()
+        return extractAllText(asset, apiKey)
+      }
     } else {
       throw new Error(
         `RAG ingest does not support this file type (${ext || 'unknown'}) yet. Add a .txt/.vtt/.srt transcript or convert to PDF/TXT/HTML.`

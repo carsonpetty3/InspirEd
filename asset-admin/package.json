@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "start": "node server.js",
-    "sync-rag": "node scripts/sync-knowledge-json-to-mongo.js"
+    "sync-rag": "node scripts/sync-knowledge-json-to-mongo.js",
+    "transcribe-videos": "node scripts/transcribe-videos.js"
   },
   "keywords": [],
   "author": "",
