@@ -115,7 +115,7 @@ export function PdfViewerModal({
             {loading ? (
               <View
                 style={[
-                  StyleSheet.absoluteFillObject,
+                  StyleSheet.absoluteFill,
                   styles.loadingOverlay,
                   { backgroundColor: theme.backgroundRoot + "EE" },
                 ]}
