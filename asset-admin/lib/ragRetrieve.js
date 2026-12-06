@@ -61,6 +61,22 @@ function dedupeResultsByAsset(results) {
 }
 
 /**
+ * Adaptive score-drop filter: walk the top `maxAssets` (already sorted, one per asset) and cut
+ * the list at the first gap of `gapThreshold` or more between neighbouring scores.
+ * Every asset scores ~0.6+ with gemini-embedding-001, so a fixed minimum can't separate
+ * relevant from irrelevant; a sharp drop usually can.
+ */
+function adaptiveFilter(rankedResults, gapThreshold, maxAssets) {
+  const candidates = rankedResults.slice(0, maxAssets)
+  for (let i = 0; i < candidates.length - 1; i++) {
+    if (candidates[i].similarity - candidates[i + 1].similarity >= gapThreshold) {
+      return candidates.slice(0, i + 1)
+    }
+  }
+  return candidates
+}
+
+/**
  * Brute-force retrieval over stored embeddings (prototype scale).
  * Replace with Atlas $vectorSearch at larger corpus sizes.
  *
@@ -71,6 +87,7 @@ async function retrieveChunks(query, options = {}) {
     apiKey,
     topK = 5,
     minSimilarity = 0.3,
+    gapThreshold = 0.07,
     clinicalReviewedOnly = false
   } = options
 
@@ -98,7 +115,7 @@ async function retrieveChunks(query, options = {}) {
   results.sort((a, b) => b.similarity - a.similarity)
   const deduped = dedupeResultsByAsset(results)
   return {
-    results: deduped.slice(0, topK),
+    results: adaptiveFilter(deduped, gapThreshold, topK),
     queryEmbedding
   }
 }
