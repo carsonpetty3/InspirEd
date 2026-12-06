@@ -1,0 +1,11 @@
+id,type,query,expected_documents,expected_images
+Q01,simple,"What is NEHI, and what are its common symptoms?",TXT_M02_L21_005;TXT_M02_L21_006,DIA_M02_L21_021
+Q02,simple,How does pulmonary surfactant keep the tiny air sacs in the lungs from collapsing?,TXT_M01_L13_003;TXT_M01_L13_014,DIA_M01_L13_019
+Q03,simple,What happens when food or liquid repeatedly goes down the wrong pipe into the lungs?,TXT_M05_L51_010;TXT_M05_L51_011,DIA_M05_L51_020
+Q04,simple,Show me an illustration of how glycogen accumulates in the lungs in PIG.,,DIA_M04_L41_017
+Q05,simple,What tests are used to confirm ABCA3 dysfunction?,TXT_M03_L31_007,
+Q06,complex,"How does ABCA3 dysfunction affect surfactant production, and how does surfactant accumulation affect breathing in PAP?",TXT_M03_L31_007;TXT_M03_L32_016;TXT_M03_L32_015;TXT_M01_L13_014,DIA_M03_L31_024;DIA_M03_L32_023;DIA_M01_L13_019
+Q07,complex,"What are the symptoms of NEHI, and how can medicines cause inflammation or damage in the lungs?",TXT_M02_L21_005;TXT_M02_L21_006;TXT_M06_L61_012,DIA_M02_L21_021;DIA_M06_L61_018
+Q08,complex,"How does chronic aspiration damage the lungs, and how can abnormal lung healing lead to scarring?",TXT_M05_L51_010;TXT_M05_L51_011;TXT_M01_L14_013,DIA_M05_L51_020;DIA_M01_L14_022
+Q09,complex,How does glycogen accumulation in PIG differ from surfactant accumulation in PAP? Show me illustrations of both conditions.,TXT_M03_L32_016;TXT_M03_L32_015;TXT_M01_L13_014;TXT_M04_L41_008;TXT_M04_L41_009,DIA_M03_L32_023;DIA_M04_L41_017
+Q10,complex,"What causes drug-induced lung disease, how does chronic aspiration occur, and how does pulmonary surfactant normally keep air sacs open?",TXT_M01_L13_003;TXT_M01_L13_014;TXT_M05_L51_010;TXT_M05_L51_011;TXT_M06_L61_012,DIA_M01_L13_019;DIA_M05_L51_020;DIA_M06_L61_018

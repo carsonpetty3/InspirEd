@@ -16,7 +16,7 @@ async function chatWithRag(input) {
     readingLevel = 8,
     conversationHistory = [],
     geminiApiKey,
-    topK = 5,
+    topK,
     clinicalReviewedOnly = false
   } = input
 
@@ -159,7 +159,7 @@ function imagesCitedInAnswer(answer, citations) {
  * Retrieval-only (for lesson generation in the mobile app).
  */
 async function retrieveOnly(query, options = {}) {
-  const { geminiApiKey, topK = 3, clinicalReviewedOnly = false } = options
+  const { geminiApiKey, topK, clinicalReviewedOnly = false } = options
   const apiKey = geminiApiKey || process.env.GEMINI_API_KEY
   if (!apiKey) {
     return { context: '', citations: [], chunks: [] }
