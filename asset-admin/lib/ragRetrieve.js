@@ -106,18 +106,69 @@ Question: ${query}`
   }
 }
 
-/** V0 pipeline for one query: embed, score every chunk, rank, best chunk per asset, score-drop filter. */
-async function rankAssets(query, chunks, { apiKey, topK, minSimilarity, gapThreshold }) {
+const STOPWORDS = new Set(
+  ('a about an and are as at be been but by can cause causes could did do does for from had has have how ' +
+    'i if in into is it its me my of on or our show should so tell than that the their them then there ' +
+    'these they this those to was we were what when where which while who why will with would you your')
+    .split(' ')
+)
+
+function tokenize(text) {
+  return (String(text).toLowerCase().match(/[a-z0-9]+/g) || []).filter((t) => t.length > 1 && !STOPWORDS.has(t))
+}
+
+/** Term frequencies, document frequencies and average length over the chunks, for BM25. */
+function buildBm25Index(chunks) {
+  const docs = chunks.map((c) => {
+    const tf = new Map()
+    const tokens = tokenize(c.text)
+    for (const t of tokens) tf.set(t, (tf.get(t) || 0) + 1)
+    return { tf, length: tokens.length }
+  })
+  const df = new Map()
+  for (const d of docs) for (const t of d.tf.keys()) df.set(t, (df.get(t) || 0) + 1)
+  const avgLength = docs.reduce((n, d) => n + d.length, 0) / (docs.length || 1)
+  return { docs, df, avgLength, n: docs.length }
+}
+
+function bm25(index, docIndex, terms, k1 = 1.2, b = 0.75) {
+  const doc = index.docs[docIndex]
+  let score = 0
+  for (const t of terms) {
+    const tf = doc.tf.get(t)
+    if (!tf) continue
+    const df = index.df.get(t)
+    const idf = Math.log(1 + (index.n - df + 0.5) / (df + 0.5))
+    score += (idf * tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * doc.length) / (index.avgLength || 1)))
+  }
+  return score
+}
+
+/**
+ * V0 pipeline for one query (embed, score every chunk, rank, best chunk per asset, score-drop filter),
+ * plus the V2 hybrid relevance of each candidate for this query. Both scores are normalised over the
+ * whole library for this query: semantic is min-max scaled, BM25 is divided by its maximum, so both
+ * run 0..1 before being combined.
+ */
+async function rankAssets(query, chunks, bm25Index, { apiKey, topK, minSimilarity, gapThreshold, semanticWeight }) {
   const queryEmbedding = await embedText(query, apiKey)
   if (!queryEmbedding.length) return []
 
+  const terms = [...new Set(tokenize(query))]
+  const similarities = chunks.map((c) => cosineSimilarity(queryEmbedding, c.embedding))
+  const lexical = chunks.map((_, i) => bm25(bm25Index, i, terms))
+  const minSim = Math.min(...similarities)
+  const simRange = Math.max(...similarities) - minSim || 1
+  const maxLexical = Math.max(...lexical) || 1
+
   const results = []
-  for (const chunk of chunks) {
-    const similarity = cosineSimilarity(queryEmbedding, chunk.embedding)
-    if (similarity >= minSimilarity) {
-      results.push({ chunk, similarity })
-    }
-  }
+  chunks.forEach((chunk, i) => {
+    const similarity = similarities[i]
+    if (similarity < minSimilarity) return
+    const relevance =
+      semanticWeight * ((similarity - minSim) / simRange) + (1 - semanticWeight) * (lexical[i] / maxLexical)
+    results.push({ chunk, similarity, relevance })
+  })
 
   results.sort((a, b) => b.similarity - a.similarity)
   return adaptiveFilter(dedupeResultsByAsset(results), gapThreshold, topK)
@@ -138,8 +189,10 @@ function roundRobin(lists) {
  *
  * Complex questions are decomposed into subqueries that are retrieved concurrently and merged;
  * each subquery keeps up to `topK` assets and the merged list up to `maxMergedAssets`.
+ * Merged assets whose hybrid (semantic + BM25) relevance is below `relevanceThreshold` are dropped;
+ * the top asset is always kept.
  *
- * @returns {Promise<{ results: { chunk: object, similarity: number }[], subqueries: string[] }>}
+ * @returns {Promise<{ results: { chunk: object, similarity: number, relevance: number }[], subqueries: string[] }>}
  */
 async function retrieveChunks(query, options = {}) {
   const {
@@ -147,7 +200,9 @@ async function retrieveChunks(query, options = {}) {
     topK = 5,
     maxMergedAssets = 10,
     minSimilarity = 0.3,
-    gapThreshold = 0.07,
+    gapThreshold = 0.04,
+    semanticWeight = 0.35,
+    relevanceThreshold = 0.5,
     clinicalReviewedOnly = false
   } = options
 
@@ -162,11 +217,15 @@ async function retrieveChunks(query, options = {}) {
     (c) => c.embedding?.length && !(clinicalReviewedOnly && c.clinicallyReviewed === false)
   )
 
+  const bm25Index = buildBm25Index(chunks)
   const lists = await Promise.all(
-    subqueries.map((q) => rankAssets(q, chunks, { apiKey, topK, minSimilarity, gapThreshold }))
+    subqueries.map((q) =>
+      rankAssets(q, chunks, bm25Index, { apiKey, topK, minSimilarity, gapThreshold, semanticWeight })
+    )
   )
-  const results =
+  const merged =
     lists.length === 1 ? lists[0] : dedupeResultsByAsset(roundRobin(lists)).slice(0, maxMergedAssets)
+  const results = merged.filter((r, i) => i === 0 || r.relevance >= relevanceThreshold)
   return { results, subqueries }
 }
 

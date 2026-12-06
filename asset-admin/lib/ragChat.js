@@ -184,7 +184,8 @@ async function retrieveOnly(query, options = {}) {
     chunks: results.map((r) => ({
       id: String(r.chunk._id),
       text: r.chunk.text,
-      similarity: r.similarity
+      similarity: r.similarity,
+      relevance: r.relevance
     }))
   }
 }
