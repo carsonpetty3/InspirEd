@@ -1,6 +1,6 @@
 const Chunk = require('../models/Chunk')
 const Asset = require('../models/Asset')
-const { embedText } = require('./geminiRag')
+const { embedText, generateText } = require('./geminiRag')
 
 function cosineSimilarity(a, b) {
   if (!a?.length || !b?.length || a.length !== b.length) return 0
@@ -77,35 +77,42 @@ function adaptiveFilter(rankedResults, gapThreshold, maxAssets) {
 }
 
 /**
- * Brute-force retrieval over stored embeddings (prototype scale).
- * Replace with Atlas $vectorSearch at larger corpus sizes.
- *
- * @returns {Promise<{ results: { chunk: object, similarity: number }[], queryEmbedding: number[] }>}
+ * Rule-based check for a question that bundles several questions or topics: more than one
+ * sentence ("...in PAP? Show me...") or a clause joined by a comma/"and" that starts with a
+ * question word ("..., and how does...").
  */
-async function retrieveChunks(query, options = {}) {
-  const {
-    apiKey,
-    topK = 5,
-    minSimilarity = 0.3,
-    gapThreshold = 0.07,
-    clinicalReviewedOnly = false
-  } = options
+function isComplexQuery(query) {
+  const q = String(query).trim()
+  if (q.split(/[?.!]+\s+(?=\S)/).length > 1) return true
+  return /(,|\band\b)\s+(and\s+)?(what|how|why|when|which|who|where|does|do|is|are|can|should)\b/i.test(q)
+}
 
+/** Ask Gemini to split a complex question into self-contained subqueries; falls back to the original question. */
+async function decomposeQuery(query, apiKey, maxSubqueries = 4) {
+  const prompt = `Split this caregiver question into independent search queries, one per distinct topic or information need.
+If it only covers one topic, return it unchanged as a single query.
+Make each query self-contained (repeat the condition or term it is about). Keep a request for an illustration or picture attached to the topic it is about.
+Return only a JSON array of strings, at most ${maxSubqueries}.
+
+Question: ${query}`
+  try {
+    const text = await generateText(prompt, apiKey)
+    const parsed = JSON.parse(text.match(/\[[\s\S]*\]/)?.[0] || '[]')
+    const subqueries = parsed.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim())
+    return subqueries.length ? subqueries.slice(0, maxSubqueries) : [query]
+  } catch (err) {
+    console.warn(`[RAG] Query decomposition failed, using the full question: ${err.message}`)
+    return [query]
+  }
+}
+
+/** V0 pipeline for one query: embed, score every chunk, rank, best chunk per asset, score-drop filter. */
+async function rankAssets(query, chunks, { apiKey, topK, minSimilarity, gapThreshold }) {
   const queryEmbedding = await embedText(query, apiKey)
-  if (!queryEmbedding.length) {
-    return { results: [], queryEmbedding: [] }
-  }
+  if (!queryEmbedding.length) return []
 
-  const filter = {
-    embedding: { $exists: true, $ne: null, $not: { $size: 0 } }
-  }
-
-  const chunks = await Chunk.find(filter).lean()
   const results = []
-
   for (const chunk of chunks) {
-    if (clinicalReviewedOnly && chunk.clinicallyReviewed === false) continue
-    if (!chunk.embedding?.length) continue
     const similarity = cosineSimilarity(queryEmbedding, chunk.embedding)
     if (similarity >= minSimilarity) {
       results.push({ chunk, similarity })
@@ -113,11 +120,54 @@ async function retrieveChunks(query, options = {}) {
   }
 
   results.sort((a, b) => b.similarity - a.similarity)
-  const deduped = dedupeResultsByAsset(results)
-  return {
-    results: adaptiveFilter(deduped, gapThreshold, topK),
-    queryEmbedding
+  return adaptiveFilter(dedupeResultsByAsset(results), gapThreshold, topK)
+}
+
+/** Interleave ranked lists (1st of each, then 2nd of each, ...) so every subquery is represented first. */
+function roundRobin(lists) {
+  const out = []
+  for (let rank = 0; rank < Math.max(...lists.map((l) => l.length)); rank++) {
+    for (const list of lists) if (list[rank]) out.push(list[rank])
   }
+  return out
+}
+
+/**
+ * Brute-force retrieval over stored embeddings (prototype scale).
+ * Replace with Atlas $vectorSearch at larger corpus sizes.
+ *
+ * Complex questions are decomposed into subqueries that are retrieved concurrently and merged;
+ * each subquery keeps up to `topK` assets and the merged list up to `maxMergedAssets`.
+ *
+ * @returns {Promise<{ results: { chunk: object, similarity: number }[], subqueries: string[] }>}
+ */
+async function retrieveChunks(query, options = {}) {
+  const {
+    apiKey,
+    topK = 5,
+    maxMergedAssets = 10,
+    minSimilarity = 0.3,
+    gapThreshold = 0.07,
+    clinicalReviewedOnly = false
+  } = options
+
+  const filter = {
+    embedding: { $exists: true, $ne: null, $not: { $size: 0 } }
+  }
+  const [subqueries, allChunks] = await Promise.all([
+    isComplexQuery(query) ? decomposeQuery(query, apiKey) : [query],
+    Chunk.find(filter).lean()
+  ])
+  const chunks = allChunks.filter(
+    (c) => c.embedding?.length && !(clinicalReviewedOnly && c.clinicallyReviewed === false)
+  )
+
+  const lists = await Promise.all(
+    subqueries.map((q) => rankAssets(q, chunks, { apiKey, topK, minSimilarity, gapThreshold }))
+  )
+  const results =
+    lists.length === 1 ? lists[0] : dedupeResultsByAsset(roundRobin(lists)).slice(0, maxMergedAssets)
+  return { results, subqueries }
 }
 
 /**
@@ -187,6 +237,7 @@ async function buildContextAndCitations(retrievalResults) {
 
 module.exports = {
   retrieveChunks,
+  isComplexQuery,
   buildContextAndCitations,
   cosineSimilarity
 }

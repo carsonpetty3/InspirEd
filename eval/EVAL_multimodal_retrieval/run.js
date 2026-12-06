@@ -45,10 +45,11 @@ async function loadLibrary() {
 
 /** The retriever marks image sources with mediaType 'image' (what the chat uses to show a picture). */
 async function retrieve(query, library) {
-  const { citations = [] } = await withRetry(() => getJson(`${BASE}/api/rag/retrieve`, { query }))
-  return citations
+  const { citations = [], subqueries = [query] } = await withRetry(() => getJson(`${BASE}/api/rag/retrieve`, { query }))
+  const assets = citations
     .filter((c) => library.has(String(c.assetMongoId)))
     .map((c) => ({ ...library.get(String(c.assetMongoId)), modality: c.mediaType === 'image' ? 'image' : 'document' }))
+  return { assets, subqueries }
 }
 
 /** Counts plus the asset_ids behind each count. */
@@ -75,6 +76,7 @@ function printQuery(r, n) {
   const list = (a) => (a.length ? a.join(', ') : '-')
   console.log(`\n${'='.repeat(20)} QUESTION ${n} (${r.id}, ${r.type}) ${'='.repeat(20)}`)
   console.log(r.query)
+  if (r.subqueries.length > 1) r.subqueries.forEach((s, i) => console.log(`  subquery ${i + 1}: ${s}`))
   console.log(`retrieved: ${list(r.retrieved)}\n`)
   console.log(`             expected  retrieved  correct  missed  incorrect`)
   for (const [label, s] of [['total', r.total], ['documents', r.document], ['images', r.image]]) {
@@ -179,11 +181,11 @@ async function main() {
   console.log(`Multimodal retrieval eval: ${dataset.length} queries against ${BASE}`)
   const results = []
   for (const [n, q] of dataset.entries()) {
-    const retrieved = await retrieve(q.query, library)
+    const { assets: retrieved, subqueries } = await retrieve(q.query, library)
     const idsOf = (modality) => retrieved.filter((a) => a.modality === modality).map((a) => a.assetId)
     const expectedDocs = ids(q.expected_documents), expectedImages = ids(q.expected_images)
     const r = {
-      id: q.id, type: q.type, query: q.query,
+      id: q.id, type: q.type, query: q.query, subqueries,
       retrieved: retrieved.map((a) => a.assetId),
       total: score([...expectedDocs, ...expectedImages], retrieved.map((a) => a.assetId)),
       document: score(expectedDocs, idsOf('document')),

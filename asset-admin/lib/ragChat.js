@@ -165,7 +165,7 @@ async function retrieveOnly(query, options = {}) {
     return { context: '', citations: [], chunks: [] }
   }
 
-  const { results } = await retrieveChunks(query, {
+  const { results, subqueries } = await retrieveChunks(query, {
     apiKey,
     topK,
     minSimilarity: 0.3,
@@ -173,13 +173,14 @@ async function retrieveOnly(query, options = {}) {
   })
 
   if (!results.length) {
-    return { context: '', citations: [], chunks: [] }
+    return { context: '', citations: [], chunks: [], subqueries }
   }
 
   const { context, citations } = await buildContextAndCitations(results)
   return {
     context,
     citations,
+    subqueries,
     chunks: results.map((r) => ({
       id: String(r.chunk._id),
       text: r.chunk.text,
